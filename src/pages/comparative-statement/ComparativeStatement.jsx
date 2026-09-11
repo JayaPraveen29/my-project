@@ -496,23 +496,22 @@ export default function ComparativeStatement() {
     return colStyles;
   };
 
-  const clamp = (val, min, max) => Math.min(max, Math.max(min, val));
-
   // ── PDF page sizing ─────────────────────────────────────────────────────────
-  // Root cause of the L1 table "going out of the table": both tables are drawn
-  // on a FIXED A4-landscape page, but their natural column width (esp. the L1
-  // table, which has 3 columns per supplier instead of 2) grows with every
-  // supplier added — nothing was scaling the PAGE to the content. Shrinking
-  // columns/fonts to force-fit a fixed page makes tables with many suppliers
-  // unreadable, and still clips at extreme counts.
-  // Instead: size each page to the table it holds. Standard A4 landscape is
-  // used as the floor (so small tables still print on a normal page), and the
-  // page grows only as wide as a given table actually needs, up to a sane
-  // ceiling (beyond that we fall back to the old shrink-to-fit behaviour so
-  // the PDF doesn't become absurdly large).
+  // Both exported tables are now ALWAYS forced onto a true, fixed A4 portrait
+  // page. Previously the page itself grew to match the table's natural width
+  // ("wrap" width), which is why exports came out "portrait" in name only —
+  // with several suppliers the page ballooned far wider than tall and looked
+  // like landscape. Now the page size never changes; instead columns (and, if
+  // there are enough of them, font size / cell padding) are shrunk to fit
+  // inside the fixed A4 printable area.
+  const A4_PORTRAIT_WIDTH = 595.28;
+  const A4_PORTRAIT_HEIGHT = 841.89;
+  // L1 Summary has 3 columns per supplier (Mt/Rate/Amount) vs 2 for the main
+  // Comparative Statement, so it needs more horizontal room. Landscape A4
+  // gives ~250pt more width than portrait, which is enough for typical
+  // supplier counts without crushing numbers/headers into mid-word wraps.
   const A4_LANDSCAPE_WIDTH = 841.89;
   const A4_LANDSCAPE_HEIGHT = 595.28;
-  const MAX_PAGE_WIDTH = 4000; // sane ceiling (~55in) before we fall back to shrinking
 
   // ── Export PDF ─────────────────────────────────────────────────────────────
   const exportPDF = () => {
@@ -531,12 +530,14 @@ export default function ComparativeStatement() {
 
     const startY = 38;
 
+    // ── Lowest Purchase / Last Purchase are now single (Amount-only) columns
+    // in the PDF — the Date sub-columns have been removed per request.
     const headRow1 = [
       { content: "S.No",       rowSpan: 2, styles: { halign: "center", valign: "middle" } },
       { content: "Description",rowSpan: 2, styles: { halign: "left",   valign: "middle" } },
       { content: "Qty\n(MT)",  rowSpan: 2, styles: { halign: "center", valign: "middle" } },
-      { content: "Lowest Purchase", colSpan: 2, styles: { halign: "center", valign: "middle" } },
-      { content: "Last Purchase",   colSpan: 2, styles: { halign: "center", valign: "middle" } },
+      { content: "Lowest\nPurchase", rowSpan: 2, styles: { halign: "center", valign: "middle" } },
+      { content: "Last\nPurchase",   rowSpan: 2, styles: { halign: "center", valign: "middle" } },
       ...suppliers.map(sup => ({
         content: sup,
         colSpan: 2,
@@ -547,10 +548,6 @@ export default function ComparativeStatement() {
     ];
 
     const headRow2 = [
-      { content: "Date",   styles: { halign: "center", valign: "middle" } },
-      { content: "Amount", styles: { halign: "center", valign: "middle" } },
-      { content: "Date",   styles: { halign: "center", valign: "middle" } },
-      { content: "Amount", styles: { halign: "center", valign: "middle" } },
       ...suppliers.flatMap(() => [
         { content: "MT",   styles: { halign: "center", valign: "middle" } },
         { content: "Rate", styles: { halign: "center", valign: "middle" } },
@@ -558,12 +555,12 @@ export default function ComparativeStatement() {
     ];
 
     const csCharWidth = 4.5;
-    const totalCSCols = 7 + suppliers.length * 2 + 2;
+    const totalCSCols = 5 + suppliers.length * 2 + 2;
     const csColMaxChars = new Array(totalCSCols).fill(0);
 
     const csHeaderFlat = [
       "S.No", "Description", "Qty\n(MT)",
-      "Date", "Amount", "Date", "Amount",
+      "Lowest\nPurchase", "Last\nPurchase",
       ...suppliers.flatMap(sup => [sup, "Rate"]),
       "% vs\nLowest\nPurchase", "% vs\nLast\nPurchase",
     ];
@@ -584,12 +581,8 @@ export default function ComparativeStatement() {
       const pctLast = formatPercent(row.minRate, row.lastPurchaseRate);
       const pctLastNum = pctLast !== null ? parseFloat(pctLast) : null;
 
-      const lowestDateStr = row.lowestPurchaseRate != null && row.lowestPurchaseRate !== 0 && row.lowestPurchaseDate
-        ? formatDate(row.lowestPurchaseDate) : "";
       const lowestAmtStr = row.lowestPurchaseRate != null && row.lowestPurchaseRate !== 0
         ? formatRate(Math.round(row.lowestPurchaseRate)) : "";
-      const lastDateStr = row.lastPurchaseRate != null && row.lastPurchaseRate !== 0 && row.lastPurchaseDate
-        ? formatDate(row.lastPurchaseDate) : "";
       const lastAmtStr = row.lastPurchaseRate != null && row.lastPurchaseRate !== 0
         ? formatRate(Math.round(row.lastPurchaseRate)) : "";
 
@@ -608,7 +601,7 @@ export default function ComparativeStatement() {
       if (!row.isAlternative) {
         return [[
           String(idx + 1), description, formatMT(row.sectionMt),
-          lowestDateStr, lowestAmtStr, lastDateStr, lastAmtStr,
+          lowestAmtStr, lastAmtStr,
           ...supplierCellsText,
           pctStr, pctLastStr,
         ]];
@@ -618,13 +611,13 @@ export default function ComparativeStatement() {
       return [
         [
           String(idx + 1), description, formatMT(row.sectionMt),
-          "", "", "", "",
+          "", "",
           ...supplierCellsText,
           "", "",
         ],
         [
           "", `(Alt) ${altDims}`, "",
-          lowestDateStr, lowestAmtStr, lastDateStr, lastAmtStr,
+          lowestAmtStr, lastAmtStr,
           ...suppliers.flatMap(() => ["", ""]),
           pctStr, pctLastStr,
         ],
@@ -632,8 +625,8 @@ export default function ComparativeStatement() {
     }),
     ["", "Total MT / Avg Rate",
       qtyMtSummary.totalSectionMt > 0 ? parseFloat(qtyMtSummary.totalSectionMt).toFixed(2) : "",
-      "", qtyMtSummary.lowestPurchaseWeightedAvg !== null ? formatRate(Math.round(qtyMtSummary.lowestPurchaseWeightedAvg)) : "",
-      "", qtyMtSummary.lastPurchaseWeightedAvg !== null ? formatRate(Math.round(qtyMtSummary.lastPurchaseWeightedAvg)) : "",
+      qtyMtSummary.lowestPurchaseWeightedAvg !== null ? formatRate(Math.round(qtyMtSummary.lowestPurchaseWeightedAvg)) : "",
+      qtyMtSummary.lastPurchaseWeightedAvg !== null ? formatRate(Math.round(qtyMtSummary.lastPurchaseWeightedAvg)) : "",
       ...suppliers.flatMap(sup => {
         let amt = 0, mt = 0;
         rows.forEach(r => { const o = r.rates[sup]; if (o && o.rate > 0 && o.mt > 0) { amt += o.rate * o.mt; mt += o.mt; } });
@@ -641,7 +634,7 @@ export default function ComparativeStatement() {
       }),
       "", "",
     ],
-    ["", "Avg of Quoted (L1)", "", "", "", "", "",
+    ["", "Avg of Quoted (L1)", "", "", "",
       ...suppliers.flatMap(sup => {
         const avgRate = l1Summary.supplierTotals[sup]?.weightedAvgRate;
         return ["", avgRate != null ? formatRate(Math.round(avgRate)) : ""];
@@ -660,19 +653,23 @@ export default function ComparativeStatement() {
       });
     });
 
-    const csMinWidths = [26,120, 18, 26, 30, 26, 30];
-    suppliers.forEach(() => { csMinWidths.push(18, 26); });
-    csMinWidths.push(22, 22);
+    // Min widths are set generously enough that the longest single WORD in
+    // each column's header/body ("Description", "Purchase", "1,19,400" etc.)
+    // fits on one line at the font sizes below — this is what stops autoTable
+    // from breaking words mid-token when a column is squeezed.
+    const csMinWidths = [22, 130, 20, 40, 40];
+    suppliers.forEach(() => { csMinWidths.push(20, 34); });
+    csMinWidths.push(30, 30);
 
-    const csMaxWidths = [32, 130, 24, 38, 44, 38, 44];
-    suppliers.forEach(() => { csMaxWidths.push(30, 40); });
-    csMaxWidths.push(32, 32);
+    const csMaxWidths = [30, 150, 26, 52, 52];
+    suppliers.forEach(() => { csMaxWidths.push(32, 44); });
+    csMaxWidths.push(38, 38);
 
     const columnStyles = {};
     csColMaxChars.forEach((chars, i) => {
-      const computed = Math.ceil(chars * csCharWidth) + 6;
-      const minW = csMinWidths[i] || 18;
-      const maxW = csMaxWidths[i] || 50;
+      const computed = Math.ceil(chars * csCharWidth) + 8;
+      const minW = csMinWidths[i] || 20;
+      const maxW = csMaxWidths[i] || 55;
       const cellWidth = Math.min(maxW, Math.max(minW, computed));
       columnStyles[i] = {
         halign: i === 0 ? "center" : i === 1 ? "left" : "center",
@@ -680,18 +677,28 @@ export default function ComparativeStatement() {
       };
     });
 
-    // ── Size the page to this table's natural width instead of squeezing the
-    // table into a fixed A4 page. Only fall back to shrinking columns if the
-    // natural width would blow past our sane ceiling.
-    let csNaturalWidth = 0;
-    for (let i = 0; i < totalCSCols; i++) csNaturalWidth += columnStyles[i]?.cellWidth || 18;
-    const csPageWidth = clamp(csNaturalWidth + pageMargin * 2, A4_LANDSCAPE_WIDTH, MAX_PAGE_WIDTH);
+    // ── Pin the page to true A4 portrait. Only shrink columns if the table
+    // actually doesn't fit — and even then, never below each column's own
+    // minimum width, so numbers and header words never get chopped mid-token.
+    // (A hard global floor lower than the per-column minimums was the bug
+    // that caused "59,70" / "0" style splits in the previous version.)
+    const csPageWidth = A4_PORTRAIT_WIDTH;
     const csAvailableWidth = csPageWidth - pageMargin * 2;
+    let csNaturalWidth = 0;
+    for (let i = 0; i < totalCSCols; i++) csNaturalWidth += columnStyles[i]?.cellWidth || 20;
     if (csNaturalWidth > csAvailableWidth) {
-      fitColumnStyles(columnStyles, totalCSCols, csAvailableWidth);
+      fitColumnStyles(columnStyles, totalCSCols, csAvailableWidth, 20);
     }
 
-    const doc = new jsPDF("l", "pt", [csPageWidth, A4_LANDSCAPE_HEIGHT]);
+    // Shrink font size / cell padding only as supplier count meaningfully
+    // grows, so a normal-sized report (a handful of suppliers) stays at a
+    // comfortably readable size.
+    const csFontSize = totalCSCols > 36 ? 5.5 : totalCSCols > 26 ? 6 : 6.5;
+    const csHeadFontSize = totalCSCols > 36 ? 6 : totalCSCols > 26 ? 6.5 : 7;
+    const csCellPad = totalCSCols > 36 ? 1.5 : 2;
+
+    // ── True, fixed A4 portrait page ─────────────────────────────────────────
+    const doc = new jsPDF("p", "pt", [csPageWidth, A4_PORTRAIT_HEIGHT]);
 
     doc.setFontSize(11);
     doc.setFont(undefined, "bold");
@@ -728,19 +735,9 @@ export default function ComparativeStatement() {
           { content: description, styles: { halign: "left"   } },
           { content: formatMT(row.sectionMt), styles: { halign: "center" } },
           {
-            content: row.lowestPurchaseRate != null && row.lowestPurchaseRate !== 0 && row.lowestPurchaseDate
-              ? formatDate(row.lowestPurchaseDate) : "",
-            styles: { halign: "center", textColor: [80, 80, 80] },
-          },
-          {
             content: row.lowestPurchaseRate != null && row.lowestPurchaseRate !== 0
               ? formatRate(Math.round(row.lowestPurchaseRate)) : "",
             styles: { halign: "center" },
-          },
-          {
-            content: row.lastPurchaseRate != null && row.lastPurchaseRate !== 0 && row.lastPurchaseDate
-              ? formatDate(row.lastPurchaseDate) : "",
-            styles: { halign: "center", textColor: [80, 80, 80] },
           },
           {
             content: row.lastPurchaseRate != null && row.lastPurchaseRate !== 0
@@ -769,8 +766,6 @@ export default function ComparativeStatement() {
         { content: formatMT(row.sectionMt), rowSpan: 2, styles: { halign: "center", valign: "middle" } },
         { content: "", styles: { halign: "center" } },
         { content: "", styles: { halign: "center" } },
-        { content: "", styles: { halign: "center" } },
-        { content: "", styles: { halign: "center" } },
         ...supplierCells,
         { content: "", styles: { halign: "center" } },
         { content: "", styles: { halign: "center" } },
@@ -778,19 +773,9 @@ export default function ComparativeStatement() {
       const row2 = [
         { content: `(Alt) ${altDims}`, styles: { halign: "left", textColor: [100, 100, 100], fontStyle: "italic" } },
         {
-          content: row.lowestPurchaseRate != null && row.lowestPurchaseRate !== 0 && row.lowestPurchaseDate
-            ? formatDate(row.lowestPurchaseDate) : "",
-          styles: { halign: "center", textColor: [80, 80, 80] },
-        },
-        {
           content: row.lowestPurchaseRate != null && row.lowestPurchaseRate !== 0
             ? formatRate(Math.round(row.lowestPurchaseRate)) : "",
           styles: { halign: "center" },
-        },
-        {
-          content: row.lastPurchaseRate != null && row.lastPurchaseRate !== 0 && row.lastPurchaseDate
-            ? formatDate(row.lastPurchaseDate) : "",
-          styles: { halign: "center", textColor: [80, 80, 80] },
         },
         {
           content: row.lastPurchaseRate != null && row.lastPurchaseRate !== 0
@@ -813,9 +798,7 @@ export default function ComparativeStatement() {
       { content: "", styles: { halign: "center" } },
       { content: "Total MT / Avg Rate", styles: { fontStyle: "bold", halign: "left" } },
       { content: qtyMtSummary.totalSectionMt > 0 ? parseFloat(qtyMtSummary.totalSectionMt).toFixed(2) : "", styles: { fontStyle: "bold", halign: "center" } },
-      { content: "", styles: { halign: "center" } },
       { content: qtyMtSummary.lowestPurchaseWeightedAvg !== null ? formatRate(Math.round(qtyMtSummary.lowestPurchaseWeightedAvg)) : "", styles: { fontStyle: "bold", halign: "center" } },
-      { content: "", styles: { halign: "center" } },
       { content: qtyMtSummary.lastPurchaseWeightedAvg !== null ? formatRate(Math.round(qtyMtSummary.lastPurchaseWeightedAvg)) : "", styles: { fontStyle: "bold", halign: "center" } },
       ...suppliers.flatMap(sup => {
         let amt = 0, mt = 0;
@@ -835,8 +818,6 @@ export default function ComparativeStatement() {
     const avgQuotedRow = [
       { content: "", styles: { halign: "center" } },
       { content: "Avg of Quoted (L1)", styles: { fontStyle: "bold", halign: "left" } },
-      { content: "", styles: { halign: "center" } },
-      { content: "", styles: { halign: "center" } },
       { content: "", styles: { halign: "center" } },
       { content: "", styles: { halign: "center" } },
       { content: "", styles: { halign: "center" } },
@@ -860,10 +841,10 @@ export default function ComparativeStatement() {
       body: [...body, summaryRow, avgQuotedRow],
       theme: "grid",
       styles: {
-        fontSize: 6.5,
+        fontSize: csFontSize,
         halign: "center",
         valign: "middle",
-        cellPadding: 2,
+        cellPadding: csCellPad,
         lineColor: [0, 0, 0],
         lineWidth: 0.3,
         fillColor: [255, 255, 255],
@@ -874,7 +855,7 @@ export default function ComparativeStatement() {
         fillColor: [255, 255, 255],
         textColor: [0, 0, 0],
         fontStyle: "bold",
-        fontSize: 7,
+        fontSize: csHeadFontSize,
         lineColor: [0, 0, 0],
         lineWidth: 0.3,
         halign: "center",
@@ -898,8 +879,8 @@ export default function ComparativeStatement() {
       { content: "No.",                 rowSpan: 2, styles: { halign: "center", valign: "middle" } },
       { content: "Description of Item", rowSpan: 2, styles: { halign: "left",   valign: "middle" } },
       { content: "Mt.",                 rowSpan: 2, styles: { halign: "center", valign: "middle" } },
-      { content: "Lowest Purchase", colSpan: 2, styles: { halign: "center", valign: "middle" } },
-      { content: "Last Purchase",   colSpan: 2, styles: { halign: "center", valign: "middle" } },
+      { content: "Lowest\nPurchase", rowSpan: 2, styles: { halign: "center", valign: "middle" } },
+      { content: "Last\nPurchase",   rowSpan: 2, styles: { halign: "center", valign: "middle" } },
       ...suppliers.map(sup => ({
         content: sup,
         colSpan: 3,
@@ -909,10 +890,6 @@ export default function ComparativeStatement() {
     ];
 
     const l1Head2 = [
-      { content: "Date",   styles: { halign: "center", valign: "middle" } },
-      { content: "Amount", styles: { halign: "center", valign: "middle" } },
-      { content: "Date",   styles: { halign: "center", valign: "middle" } },
-      { content: "Amount", styles: { halign: "center", valign: "middle" } },
       ...suppliers.flatMap(() => [
         { content: "Mt",     styles: { halign: "center", valign: "middle" } },
         { content: "Rate",   styles: { halign: "center", valign: "middle" } },
@@ -950,19 +927,9 @@ export default function ComparativeStatement() {
           { content: descContent,    styles: { halign: "left"   } },
           { content: r.totalMt > 0 ? parseFloat(r.totalMt).toFixed(2) : "-", styles: { halign: "center" } },
           {
-            content: origRow && origRow.lowestPurchaseRate != null && origRow.lowestPurchaseRate !== 0 && origRow.lowestPurchaseDate
-              ? formatDate(origRow.lowestPurchaseDate) : "",
-            styles: { halign: "center", textColor: [80, 80, 80] },
-          },
-          {
             content: origRow && origRow.lowestPurchaseRate != null && origRow.lowestPurchaseRate !== 0
               ? formatRate(Math.round(origRow.lowestPurchaseRate)) : "",
             styles: { halign: "center" },
-          },
-          {
-            content: origRow && origRow.lastPurchaseRate != null && origRow.lastPurchaseRate !== 0 && origRow.lastPurchaseDate
-              ? formatDate(origRow.lastPurchaseDate) : "",
-            styles: { halign: "center", textColor: [80, 80, 80] },
           },
           {
             content: origRow && origRow.lastPurchaseRate != null && origRow.lastPurchaseRate !== 0
@@ -991,8 +958,6 @@ export default function ComparativeStatement() {
         { content: r.totalMt > 0 ? parseFloat(r.totalMt).toFixed(2) : "-", rowSpan: 2, styles: { halign: "center", valign: "middle" } },
         { content: "", styles: { halign: "center" } },
         { content: "", styles: { halign: "center" } },
-        { content: "", styles: { halign: "center" } },
-        { content: "", styles: { halign: "center" } },
         ...supplierCells,
         { content: "", styles: { halign: "center" } },
         { content: "", styles: { halign: "center" } },
@@ -1000,19 +965,9 @@ export default function ComparativeStatement() {
       const row2 = [
         { content: `(Alt) ${altDims}`, styles: { halign: "left", textColor: [100, 100, 100], fontStyle: "italic" } },
         {
-          content: origRow.lowestPurchaseRate != null && origRow.lowestPurchaseRate !== 0 && origRow.lowestPurchaseDate
-            ? formatDate(origRow.lowestPurchaseDate) : "",
-          styles: { halign: "center", textColor: [80, 80, 80] },
-        },
-        {
           content: origRow.lowestPurchaseRate != null && origRow.lowestPurchaseRate !== 0
             ? formatRate(Math.round(origRow.lowestPurchaseRate)) : "",
           styles: { halign: "center" },
-        },
-        {
-          content: origRow.lastPurchaseRate != null && origRow.lastPurchaseRate !== 0 && origRow.lastPurchaseDate
-            ? formatDate(origRow.lastPurchaseDate) : "",
-          styles: { halign: "center", textColor: [80, 80, 80] },
         },
         {
           content: origRow.lastPurchaseRate != null && origRow.lastPurchaseRate !== 0
@@ -1035,9 +990,7 @@ export default function ComparativeStatement() {
       { content: "",                    styles: { fontStyle: "bold", halign: "center" } },
       { content: "Total MT / Avg Rate", styles: { fontStyle: "bold", halign: "left"   } },
       { content: l1Summary.grandTotalMt > 0 ? parseFloat(l1Summary.grandTotalMt).toFixed(2) : "", styles: { fontStyle: "bold", halign: "center" } },
-      { content: "", styles: { fontStyle: "bold", halign: "center" } },
       { content: qtyMtSummary.lowestPurchaseWeightedAvg !== null ? formatRate(Math.round(qtyMtSummary.lowestPurchaseWeightedAvg)) : "", styles: { fontStyle: "bold", halign: "center" } },
-      { content: "", styles: { fontStyle: "bold", halign: "center" } },
       { content: qtyMtSummary.lastPurchaseWeightedAvg   !== null ? formatRate(Math.round(qtyMtSummary.lastPurchaseWeightedAvg))   : "", styles: { fontStyle: "bold", halign: "center" } },
       ...suppliers.flatMap(sup => {
         const t = l1Summary.supplierTotals[sup];
@@ -1052,12 +1005,12 @@ export default function ComparativeStatement() {
     ]);
 
     const charWidth = 4.5;
-    const totalL1Cols = 7 + suppliers.length * 3 + 2;
+    const totalL1Cols = 5 + suppliers.length * 3 + 2;
     const colMaxChars = new Array(totalL1Cols).fill(0);
 
     const headerTexts = [
       "No.", "Description of Item", "Mt.",
-      "Date", "Amount", "Date", "Amount",
+      "Lowest\nPurchase", "Last\nPurchase",
       ...suppliers.flatMap(sup => [sup.substring(0, 8), "Mt", "Rate", "Amount"]),
       "vs Lowest\nPurchase", "vs Last\nPurchase",
     ];
@@ -1071,7 +1024,7 @@ export default function ComparativeStatement() {
 
     // Alt-item row 2 omits the rowSpan'd columns (No., Mt., suppliers), so its
     // cells map to a fixed subset of column indices rather than 0..N in order.
-    const l1AltRow2ColMap = [1, 3, 4, 5, 6, totalL1Cols - 2, totalL1Cols - 1];
+    const l1AltRow2ColMap = [1, 3, 4, totalL1Cols - 2, totalL1Cols - 1];
     l1Body.forEach(rowArr => {
       const isAltRow2 = rowArr.length === l1AltRow2ColMap.length;
       if (isAltRow2) {
@@ -1094,19 +1047,23 @@ export default function ComparativeStatement() {
       });
     });
 
-    const minWidths = [20, 120, 16, 28, 32, 28, 32];
-    suppliers.forEach(() => { minWidths.push(16, 22, 28); });
-    minWidths.push(24, 24);
+    // Min widths are set to comfortably fit the longest single WORD that can
+    // land in each column ("Description", "Purchase", "1,19,400", supplier
+    // names, etc.) at the font sizes below, so autoTable's linebreak overflow
+    // never has to split a word or a number mid-token to make it fit.
+    const minWidths = [24, 150, 22, 46, 46];
+    suppliers.forEach(() => { minWidths.push(22, 36, 42); });
+    minWidths.push(36, 36);
 
-    const maxWidths = [28, 130, 26, 40, 46, 40, 46];
-    suppliers.forEach(() => { maxWidths.push(28, 34, 42); });
-    maxWidths.push(34, 34);
+    const maxWidths = [32, 190, 32, 60, 60];
+    suppliers.forEach(() => { maxWidths.push(32, 44, 52); });
+    maxWidths.push(46, 46);
 
     const l1ColStyles = {};
     colMaxChars.forEach((chars, i) => {
-      const computed = Math.ceil(chars * charWidth) + 6;
-      const minW = minWidths[i] || 20;
-      const maxW = maxWidths[i] || 60;
+      const computed = Math.ceil(chars * charWidth) + 8;
+      const minW = minWidths[i] || 24;
+      const maxW = maxWidths[i] || 65;
       const cellWidth = Math.min(maxW, Math.max(minW, computed));
       l1ColStyles[i] = {
         halign: i === 0 ? "center" : i === 1 ? "left" : "center",
@@ -1114,25 +1071,31 @@ export default function ComparativeStatement() {
       };
     });
 
-    // ── Give the L1 table its own page, sized to what it actually needs ─────
-    // This is the fix for "the L1 summary table is going out of the table":
-    // with 3 columns per supplier (Mt / Rate / Amount) instead of 2, this
-    // table's natural width grows faster than the main Comparative Statement
-    // table's, so a fixed A4-landscape page was too narrow and columns were
-    // being pushed past the page edge. Rather than squeezing columns/fonts
-    // down to fit, we size THIS page to the table (same approach as the CS
-    // table above), so every column keeps its natural, readable width. Only
-    // if that natural width blows past a sane ceiling do we fall back to
-    // proportional shrinking.
-    let l1NaturalWidth = 0;
-    for (let i = 0; i < totalL1Cols; i++) l1NaturalWidth += l1ColStyles[i]?.cellWidth || 20;
-    const l1PageWidth = clamp(l1NaturalWidth + pageMargin * 2, A4_LANDSCAPE_WIDTH, MAX_PAGE_WIDTH);
+    // ── L1 Summary has 3 columns per supplier (vs 2 on the main sheet), so
+    // give it its own A4 LANDSCAPE page instead of squeezing it into portrait
+    // — that squeeze was what caused numbers ("59,700") and header words
+    // ("Purchase") to break mid-token in the previous version. Landscape
+    // buys back ~250pt of width, which comfortably fits a handful of
+    // suppliers at readable column widths without any shrinking at all.
+    // Columns are still shrunk (never below their own minimum) if the table
+    // still doesn't fit — e.g. with many suppliers.
+    const l1PageWidth = A4_LANDSCAPE_WIDTH;
+    const l1PageHeight = A4_LANDSCAPE_HEIGHT;
     const l1AvailableWidth = l1PageWidth - pageMargin * 2;
+    let l1NaturalWidth = 0;
+    for (let i = 0; i < totalL1Cols; i++) l1NaturalWidth += l1ColStyles[i]?.cellWidth || 24;
     if (l1NaturalWidth > l1AvailableWidth) {
-      fitColumnStyles(l1ColStyles, totalL1Cols, l1AvailableWidth, 12);
+      fitColumnStyles(l1ColStyles, totalL1Cols, l1AvailableWidth, 24);
     }
 
-    doc.addPage([l1PageWidth, A4_LANDSCAPE_HEIGHT], "l");
+    // Only shrink font size / padding once supplier count gets large enough
+    // that even the landscape page can't comfortably fit everything.
+    const l1FontSize = totalL1Cols > 40 ? 5.5 : totalL1Cols > 30 ? 6 : 7;
+    const l1HeadFontSize = totalL1Cols > 40 ? 6 : totalL1Cols > 30 ? 6.5 : 7.5;
+    const l1CellPad = totalL1Cols > 40 ? 1.5 : 2;
+
+    // ── True, fixed A4 landscape page ────────────────────────────────────────
+    doc.addPage([l1PageWidth, l1PageHeight], "l");
 
     doc.setFontSize(11);
     doc.setFont(undefined, "bold");
@@ -1148,10 +1111,10 @@ export default function ComparativeStatement() {
       body: l1Body,
       theme: "grid",
       styles: {
-        fontSize: 6.5,
+        fontSize: l1FontSize,
         halign: "center",
         valign: "middle",
-        cellPadding: 1.5,
+        cellPadding: l1CellPad,
         lineColor: [0, 0, 0],
         lineWidth: 0.3,
         fillColor: [255, 255, 255],
@@ -1162,7 +1125,7 @@ export default function ComparativeStatement() {
         fillColor: [255, 255, 255],
         textColor: [0, 0, 0],
         fontStyle: "bold",
-        fontSize: 6.5,
+        fontSize: l1HeadFontSize,
         lineColor: [0, 0, 0],
         lineWidth: 0.3,
         halign: "center",
@@ -1213,7 +1176,7 @@ export default function ComparativeStatement() {
 
     // ── Main Comparative Statement sheet ───────────────────────────────────────
     // Header row 1 / row 2: Lowest Purchase & Last Purchase each get their own
-    // "Date" / "Amount" sub-columns, matching the on-screen table + PDF layout.
+    // "Date" / "Amount" sub-columns, matching the on-screen table layout.
     const header1 = ["S.No", "Section", "Size", "Width", "Length", "Qty (MT)", "Lowest Purchase", "", "Last Purchase", ""];
     const header2 = ["", "", "", "", "", "", "Date", "Amount", "Date", "Amount"];
     suppliers.forEach(sup => { header1.push(sup, "", ""); header2.push("MT", "Rate", "Amount"); });
@@ -1337,9 +1300,6 @@ export default function ComparativeStatement() {
     const csPctLastCol = col + 1;
     // ── Apply BOTH the header merges AND the alt-item body merges (S.No /
     // Qty(MT) / each supplier's 3 cols spanning the 2 rows of an alt item).
-    // Previously `altBodyMerges` was built above but never assigned to
-    // `ws["!merges"]`, so it was silently discarded and alt-item rows in
-    // Excel never got the merged-cell treatment the CS/PDF views have.
     ws["!merges"] = [...merges, ...altBodyMerges];
     ws["!freeze"] = { ySplit: 2 };
     const colWidths = [6, 16, 12, 10, 10, 10, 12, 14, 12, 14];
