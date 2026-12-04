@@ -30,6 +30,8 @@ export default function SupplierReport() {
   const [selectedBillNumber, setSelectedBillNumber] = useState("All");
   const [selectedSection, setSelectedSection] = useState("All");
   const [selectedSize, setSelectedSize] = useState("All");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   const sectionMap = {
     "ms flat": "MS Flat",
@@ -75,6 +77,21 @@ export default function SupplierReport() {
     if (da.getFullYear() !== db2.getFullYear()) return da.getFullYear() - db2.getFullYear();
     if (da.getMonth() !== db2.getMonth()) return da.getMonth() - db2.getMonth();
     return da.getDate() - db2.getDate();
+  };
+
+  // true when the item's "Recd. On" date falls inside the From / To range (both optional)
+  const inDateRange = (item) => {
+    if (!fromDate && !toDate) return true;
+    const d = parseDateSafe(item["Recd. On"]);
+    if (!d) return false;
+    if (fromDate && d < new Date(fromDate)) return false;
+    if (toDate && d > new Date(toDate)) return false;
+    return true;
+  };
+
+  const formatDMY = (iso) => {
+    const m = (iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : "";
   };
 
   useEffect(() => {
@@ -174,7 +191,8 @@ export default function SupplierReport() {
       (selectedFinancialYear === "All" || item["Financial Year"] === selectedFinancialYear) &&
       (selectedUnit === "All" || item.Unit === selectedUnit) &&
       (selectedWorkType === "All" || item["Work Type"] === selectedWorkType) &&
-      (selectedSupplier === "All" || item["Name of the Supplier"] === selectedSupplier)
+      (selectedSupplier === "All" || item["Name of the Supplier"] === selectedSupplier) &&
+      inDateRange(item)
     );
     const uniqueBillNumbers = [...new Set(forBills.map(item => item["Bill Number"]))].sort();
     setBillNumbers(uniqueBillNumbers);
@@ -205,7 +223,7 @@ export default function SupplierReport() {
     if (selectedSize !== "All" && !uniqueSizes.includes(selectedSize))
       setSelectedSize("All");
 
-  }, [selectedFinancialYear, selectedUnit, selectedWorkType, selectedSupplier, selectedBillNumber, selectedSection, data]);
+  }, [selectedFinancialYear, selectedUnit, selectedWorkType, selectedSupplier, selectedBillNumber, selectedSection, fromDate, toDate, data]);
 
   useEffect(() => {
     let filtered = [...data];
@@ -230,13 +248,15 @@ export default function SupplierReport() {
     }
     if (selectedSize !== "All")
       filtered = filtered.filter(item => item.Size === selectedSize);
+    if (fromDate || toDate)
+      filtered = filtered.filter(inDateRange);
 
     filtered.sort((a, b) =>
       compareDatesChronological(a["Recd. On"], b["Recd. On"])
     );
 
     setFilteredData(filtered);
-  }, [selectedFinancialYear, selectedUnit, selectedWorkType, selectedSupplier, selectedBillNumber, selectedSection, selectedSize, data]);
+  }, [selectedFinancialYear, selectedUnit, selectedWorkType, selectedSupplier, selectedBillNumber, selectedSection, selectedSize, fromDate, toDate, data]);
 
   const formatNumber = (value) =>
     !value && value !== 0
@@ -265,6 +285,8 @@ export default function SupplierReport() {
     setSelectedBillNumber("All");
     setSelectedSection("All");
     setSelectedSize("All");
+    setFromDate("");
+    setToDate("");
   };
 
   const hideFinancialYearCol = selectedFinancialYear !== "All";
@@ -297,6 +319,7 @@ export default function SupplierReport() {
     if (selectedBillNumber !== "All") filterParts.push(`Bill: ${selectedBillNumber}`);
     if (selectedSection !== "All") filterParts.push(`${selectedSection}`);
     if (selectedSize !== "All") filterParts.push(`Size: ${selectedSize}`);
+    if (fromDate || toDate) filterParts.push(`Date: ${formatDMY(fromDate) || "…"} to ${formatDMY(toDate) || "…"}`);
     if (filterParts.length > 0) doc.text(filterParts.join(" | "), 14, 35);
 
     // Build headers — FY column completely excluded from PDF table
@@ -450,6 +473,8 @@ export default function SupplierReport() {
     if (selectedBillNumber !== "All") filename += `_Bill${selectedBillNumber}`;
     if (selectedSection !== "All") filename += `_${selectedSection}`;
     if (selectedSize !== "All") filename += `_${selectedSize}`;
+    if (fromDate) filename += `_from${formatDMY(fromDate)}`;
+    if (toDate) filename += `_to${formatDMY(toDate)}`;
     filename += ".xlsx";
 
     XLSX.writeFile(wb, filename);
@@ -520,6 +545,12 @@ export default function SupplierReport() {
               <option value="All">All Sizes</option>
               {sizes.map((size, i) => <option key={i} value={size}>{size}</option>)}
             </select>
+
+            <label htmlFor="fromDate">From Date:</label>
+            <input id="fromDate" type="date" className="filter-select" value={fromDate} max={toDate || undefined} onChange={(e) => setFromDate(e.target.value)} />
+
+            <label htmlFor="toDate">To Date:</label>
+            <input id="toDate" type="date" className="filter-select" value={toDate} min={fromDate || undefined} onChange={(e) => setToDate(e.target.value)} />
 
             <button onClick={clearFilters} className="btn-clear">Clear Filters</button>
             <button onClick={exportPDF} className="btn-export btn-pdf">Export PDF</button>
