@@ -109,23 +109,26 @@ export default function BasicPriceReport() {
   const showWorkType = selectedWorkType === "Group";
   const fmt = (v) => Math.round(Number(v) || 0).toLocaleString("en-IN");
 
+  const fmtQty = (v) => (Number(v) || 0).toFixed(2);
+
   const headers = () => {
-    const h = ["S.No", "Section"];
+    const h = ["S.No", "Received On"];
     if (showUnit) h.push("Unit");
     if (showWorkType) h.push("Work Type");
-    h.push("Supplier", "Bill No", "Qty (MT)", "Basic Price (₹/MT)", "Date");
+    h.push("Supplier", "Section", "Qty (MT)", "Bill No", "Basic Price (₹/MT)");
     return h;
   };
   const body = (formatted) =>
     rows.map((r, i) => {
-      const x = [i + 1, r.title];
+      const x = [i + 1, r.dateText];
       if (showUnit) x.push(r.unit);
       if (showWorkType) x.push(r.workType);
-      x.push(r.supplier, r.billNumber, r.qty, formatted ? fmt(r.rate) : r.rate, r.dateText);
+      x.push(r.supplier, r.title, formatted ? fmtQty(r.qty) : r.qty, r.billNumber, formatted ? fmt(r.rate) : r.rate);
       return x;
     });
   const subtitle = () => {
-    const p = [hasPrice ? `Basic Price: ${fmt(priceNum)}` : "All Basic Prices (Lowest to Highest)"];
+    const p = [];
+    if (hasPrice) p.push(`Basic Price: ${fmt(priceNum)}`);
     if (fromDate || toDate) p.push(`${toDDMMYYYY(fromDate) || "…"} to ${toDDMMYYYY(toDate) || "…"}`);
     if (financialYear !== "all") p.push(financialYear);
     if (selectedUnit !== "Group") p.push(selectedUnit);
@@ -141,7 +144,15 @@ export default function BasicPriceReport() {
   const exportExcel = () => {
     if (!check()) return;
     const h = headers();
-    const ws = XLSX.utils.aoa_to_sheet([["Basic Price Report"], [subtitle()], [], h, ...body(false)]);
+    const sub = subtitle();
+    const top = sub ? [["Basic Price Report"], [sub], []] : [["Basic Price Report"], []];
+    const ws = XLSX.utils.aoa_to_sheet([...top, h, ...body(false)]);
+    // Qty column shows two decimals (0.00) in Excel
+    const qc = h.indexOf("Qty (MT)");
+    for (let r = top.length + 1; r < top.length + 1 + rows.length; r++) {
+      const cell = ws[XLSX.utils.encode_cell({ r, c: qc })];
+      if (cell) cell.z = "0.00";
+    }
     ws["!cols"] = h.map((c) => ({ wch: c === "Section" ? 30 : 16 }));
     ws["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: h.length - 1 } }];
     const wb = XLSX.utils.book_new();
@@ -153,19 +164,58 @@ export default function BasicPriceReport() {
   const exportPDF = () => {
     if (!check()) return;
     const doc = new jsPDF("p", "pt", "a4");
+    const margin = 14;
+    const usable = doc.internal.pageSize.getWidth() - margin * 2;
+
     doc.setFontSize(16);
-    doc.text("Basic Price Report", 14, 25);
-    doc.setFontSize(10);
-    doc.text(subtitle(), 14, 40);
+    doc.text("Basic Price Report", margin, 28);
+    const sub = subtitle();
+    if (sub) {
+      doc.setFontSize(10);
+      doc.text(sub, margin, 44);
+    }
+
+    // Relative column widths, scaled to fill the page exactly
+    const rel = {
+      "S.No": 26, "Received On": 52, "Unit": 40, "Work Type": 52,
+      "Supplier": 100, "Section": 120, "Qty (MT)": 40, "Bill No": 62,
+      "Basic Price (₹/MT)": 52,
+    };
+    const hdrs = headers();
+    const total = hdrs.reduce((sum, h) => sum + rel[h], 0);
+    const left = ["Supplier", "Section"];
+    const right = ["Qty (MT)", "Basic Price (₹/MT)"];
+    const columnStyles = {};
+    hdrs.forEach((h, i) => {
+      columnStyles[i] = {
+        cellWidth: (rel[h] / total) * usable,
+        halign: left.includes(h) ? "left" : right.includes(h) ? "right" : "center",
+      };
+    });
+
     autoTable(doc, {
-      head: [headers()],
+      head: [hdrs.map((h) => (h === "Basic Price (₹/MT)" ? "Basic Price (Rs/MT)" : h))],
       body: body(true),
-      startY: 50,
-      margin: { left: 14 },
-      styles: { fontSize: 6.5, cellPadding: 0.5, halign: "center" },
-      headStyles: { fillColor: [230, 240, 255], textColor: [0, 0, 0], fontStyle: "bold", cellPadding: 1 },
-      columnStyles: { 1: { halign: "left", cellWidth: 150 } },
+      startY: sub ? 54 : 40,
+      margin: { left: margin, right: margin },
+      tableWidth: usable,
+      theme: "grid",
+      styles: {
+        fontSize: 7, cellPadding: { top: 3, bottom: 3, left: 3, right: 3 },
+        valign: "middle", overflow: "linebreak",
+        lineColor: [200, 210, 225], lineWidth: 0.4, textColor: [30, 30, 30],
+      },
+      headStyles: {
+        fillColor: [230, 240, 255], textColor: [20, 40, 80], fontStyle: "bold",
+        fontSize: 7, valign: "middle", halign: "center",
+      },
+      columnStyles,
+      // keep header text centred over left/right aligned columns
+      didParseCell: (d) => {
+        if (d.section === "head") d.cell.styles.halign = "center";
+      },
       rowPageBreak: "avoid",
+      showHead: "everyPage",
     });
     doc.save("Basic_Price_Report.pdf");
   };
@@ -237,28 +287,28 @@ export default function BasicPriceReport() {
             <thead>
               <tr>
                 <th className="bp-col-sno">S.No</th>
-                <th className="bp-col-section">Section</th>
+                <th className="bp-col-date">Received On</th>
                 {showUnit && <th>Unit</th>}
                 {showWorkType && <th>Work Type</th>}
                 <th>Supplier</th>
-                <th>Bill No</th>
+                <th className="bp-col-section">Section</th>
                 <th>Qty (MT)</th>
+                <th>Bill No</th>
                 <th className="bp-col-price">Basic Price (₹/MT)</th>
-                <th className="bp-col-date">Date</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={r.key}>
                   <td className="bp-center">{i + 1}</td>
-                  <td className="bp-left bp-section-cell">{r.title}</td>
+                  <td className="bp-center">{r.dateText}</td>
                   {showUnit && <td className="bp-center">{r.unit}</td>}
                   {showWorkType && <td className="bp-center">{r.workType}</td>}
                   <td className="bp-center">{r.supplier}</td>
+                  <td className="bp-left bp-section-cell">{r.title}</td>
+                  <td className="bp-right">{fmtQty(r.qty)}</td>
                   <td className="bp-center">{r.billNumber}</td>
-                  <td className="bp-right">{r.qty}</td>
                   <td className="bp-right bp-price-cell">{fmt(r.rate)}</td>
-                  <td className="bp-center">{r.dateText}</td>
                 </tr>
               ))}
             </tbody>
