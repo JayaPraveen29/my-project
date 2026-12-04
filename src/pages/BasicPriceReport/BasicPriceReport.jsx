@@ -96,11 +96,17 @@ export default function BasicPriceReport() {
         });
       });
     });
+        const time = (r) => (r.date ? r.date.getTime() : null);
     return out.sort((a, b) => {
-      if (a.rate !== b.rate) return a.rate - b.rate; // lowest price -> highest price
+      const ta = time(a), tb = time(b);
+      if (ta !== tb) {
+        if (ta === null) return 1;   // rows without a date always last
+        if (tb === null) return -1;
+        return ta - tb; // oldest -> newest
+      }
       const t = a.title.localeCompare(b.title);
       if (t !== 0) return t;
-      return (b.date?.getTime() || 0) - (a.date?.getTime() || 0); // latest first
+      return String(a.billNumber).localeCompare(String(b.billNumber));
     });
   }, [data, basicPrice, fromDate, toDate, financialYear, selectedUnit, selectedWorkType]);
 
@@ -165,7 +171,6 @@ export default function BasicPriceReport() {
     if (!check()) return;
     const doc = new jsPDF("p", "pt", "a4");
     const margin = 14;
-    const usable = doc.internal.pageSize.getWidth() - margin * 2;
 
     doc.setFontSize(16);
     doc.text("Basic Price Report", margin, 28);
@@ -175,39 +180,60 @@ export default function BasicPriceReport() {
       doc.text(sub, margin, 44);
     }
 
-    // Relative column widths, scaled to fill the page exactly
-    const rel = {
-      "S.No": 26, "Received On": 52, "Unit": 40, "Work Type": 52,
-      "Supplier": 100, "Section": 120, "Qty (MT)": 40, "Bill No": 62,
-      "Basic Price (₹/MT)": 52,
-    };
-    const hdrs = headers();
-    const total = hdrs.reduce((sum, h) => sum + rel[h], 0);
+    // Each column is sized to its own content (header or longest value) so nothing is stretched
+    const hdrs = headers().map((h) => (h === "Basic Price (₹/MT)" ? "Basic Price (Rs/MT)" : h));
+    const bodyRows = body(true).map((r) => r.map((c) => String(c ?? "")));
+    const fontSize = 7.5;
+    const pad = 3;
     const left = ["Supplier", "Section"];
-    const right = ["Qty (MT)", "Basic Price (₹/MT)"];
+    const right = ["Qty (MT)", "Basic Price (Rs/MT)"];
+    const maxWidth = { Supplier: 80, Section: 125 };
+    const widthOf = (txt, style) => {
+      doc.setFont("helvetica", style);
+      doc.setFontSize(fontSize);
+      return doc.getTextWidth(txt);
+    };
+    const widths = hdrs.map((h, i) => {
+      const headW = widthOf(h, "bold");
+      const cellW = bodyRows.reduce((m, r) => Math.max(m, widthOf(r[i], "normal")), 0);
+      const w = Math.ceil(Math.max(headW, cellW) + pad * 2 + 1);
+      // Cap long text columns so one long name can't widen the whole column; longer names wrap
+      const cap = maxWidth[h];
+      return cap ? Math.min(w, cap) : w;
+    });
+    // If the table is wider than the page, shrink only the text columns (they wrap)
+    const avail = doc.internal.pageSize.getWidth() - margin * 2;
+    let total = widths.reduce((a, b) => a + b, 0);
+    if (total > avail) {
+      const flexIdx = hdrs.map((h, i) => (left.includes(h) ? i : -1)).filter((i) => i >= 0);
+      const flexTotal = flexIdx.reduce((a, i) => a + widths[i], 0);
+      const target = Math.max(flexTotal - (total - avail), flexIdx.length * 40);
+      flexIdx.forEach((i) => { widths[i] = Math.floor((widths[i] / flexTotal) * target); });
+      total = widths.reduce((a, b) => a + b, 0);
+    }
     const columnStyles = {};
     hdrs.forEach((h, i) => {
       columnStyles[i] = {
-        cellWidth: (rel[h] / total) * usable,
+        cellWidth: widths[i],
         halign: left.includes(h) ? "left" : right.includes(h) ? "right" : "center",
       };
     });
 
     autoTable(doc, {
-      head: [hdrs.map((h) => (h === "Basic Price (₹/MT)" ? "Basic Price (Rs/MT)" : h))],
-      body: body(true),
+      head: [hdrs],
+      body: bodyRows,
       startY: sub ? 54 : 40,
       margin: { left: margin, right: margin },
-      tableWidth: usable,
+      tableWidth: total,
       theme: "grid",
       styles: {
-        fontSize: 7, cellPadding: { top: 3, bottom: 3, left: 3, right: 3 },
+        fontSize, cellPadding: { top: 2.5, bottom: 2.5, left: pad, right: pad },
         valign: "middle", overflow: "linebreak",
         lineColor: [200, 210, 225], lineWidth: 0.4, textColor: [30, 30, 30],
       },
       headStyles: {
         fillColor: [230, 240, 255], textColor: [20, 40, 80], fontStyle: "bold",
-        fontSize: 7, valign: "middle", halign: "center",
+        fontSize, valign: "middle", halign: "center",
       },
       columnStyles,
       // keep header text centred over left/right aligned columns
