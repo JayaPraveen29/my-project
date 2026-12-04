@@ -63,6 +63,7 @@ export default function SideNavbar() {
                 <li><Link to="/bill-search" className="dropdown-item" onClick={closeMobileMenu}>Bill Number Search</Link></li>
                 <li><Link to="/last-purchased-report" className="dropdown-item" onClick={closeMobileMenu}>Last Purchase Summary</Link></li>
                 <li><Link to="/Price-Comparison" className="dropdown-item" onClick={closeMobileMenu}>Price Comparison</Link></li>
+                <li><Link to="/basic-price-report" className="dropdown-item" onClick={closeMobileMenu}>Basic Price Report</Link></li>
               </ul>
             )}
           </li>
