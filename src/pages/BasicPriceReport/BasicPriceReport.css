@@ -114,3 +114,8 @@
   .bp-export-group { grid-column: 1 / -1; }
   .bp-export-group .bp-btn-export { flex: 1; }
 }
+
+.bp-total-row td {
+  background: #e6f0ff; font-weight: 700; color: #1e3a5f;
+  border-top: 2px solid #bfdbfe; padding: 8px 6px;
+}

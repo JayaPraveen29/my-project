@@ -117,6 +117,12 @@ export default function BasicPriceReport() {
 
   const fmtQty = (v) => (Number(v) || 0).toFixed(2);
 
+  // Totals shown at the bottom of the table / PDF / Excel
+  const totalQty = Math.round(rows.reduce((sum, r) => sum + r.qty, 0) * 100) / 100;
+  const totalPrice = rows.reduce((sum, r) => sum + r.rate, 0);
+  // number of columns before "Qty (MT)" (used for the "Total" label)
+  const labelSpan = 4 + (showUnit ? 1 : 0) + (showWorkType ? 1 : 0);
+
   const headers = () => {
     const h = ["S.No", "Received On"];
     if (showUnit) h.push("Unit");
@@ -152,10 +158,14 @@ export default function BasicPriceReport() {
     const h = headers();
     const sub = subtitle();
     const top = sub ? [["Basic Price Report"], [sub], []] : [["Basic Price Report"], []];
-    const ws = XLSX.utils.aoa_to_sheet([...top, h, ...body(false)]);
+    const totalRow = h.map(() => "");
+    totalRow[0] = "Total";
+    totalRow[h.indexOf("Qty (MT)")] = totalQty;
+    totalRow[h.indexOf("Basic Price (₹/MT)")] = totalPrice;
+    const ws = XLSX.utils.aoa_to_sheet([...top, h, ...body(false), totalRow]);
     // Qty column shows two decimals (0.00) in Excel
     const qc = h.indexOf("Qty (MT)");
-    for (let r = top.length + 1; r < top.length + 1 + rows.length; r++) {
+    for (let r = top.length + 1; r < top.length + 2 + rows.length; r++) {
       const cell = ws[XLSX.utils.encode_cell({ r, c: qc })];
       if (cell) cell.z = "0.00";
     }
@@ -181,12 +191,12 @@ export default function BasicPriceReport() {
     }
 
     // Each column is sized to its own content (header or longest value) so nothing is stretched
-    const hdrs = headers().map((h) => (h === "Basic Price (₹/MT)" ? "Basic Price (Rs/MT)" : h));
+    const hdrs = headers().map((h) => (h === "Basic Price (₹/MT)" ? "Basic Price\n(Rs/MT)" : h));
     const bodyRows = body(true).map((r) => r.map((c) => String(c ?? "")));
     const fontSize = 7.5;
     const pad = 3;
     const left = ["Supplier", "Section"];
-    const right = ["Qty (MT)", "Basic Price (Rs/MT)"];
+    const right = ["Qty (MT)", "Basic Price\n(Rs/MT)"];
     const maxWidth = { Supplier: 80, Section: 125 };
     const widthOf = (txt, style) => {
       doc.setFont("helvetica", style);
@@ -194,9 +204,11 @@ export default function BasicPriceReport() {
       return doc.getTextWidth(txt);
     };
     const widths = hdrs.map((h, i) => {
-      const headW = widthOf(h, "bold");
+      const headW = Math.max(...h.split("\n").map((t) => widthOf(t, "bold")));
       const cellW = bodyRows.reduce((m, r) => Math.max(m, widthOf(r[i], "normal")), 0);
-      const w = Math.ceil(Math.max(headW, cellW) + pad * 2 + 1);
+      const totalTxt = h === "Qty (MT)" ? fmtQty(totalQty) : right.includes(h) ? fmt(totalPrice) : "";
+      const totalW = totalTxt ? widthOf(totalTxt, "bold") : 0;
+      const w = Math.ceil(Math.max(headW, cellW, totalW) + pad * 2 + 1);
       // Cap long text columns so one long name can't widen the whole column; longer names wrap
       const cap = maxWidth[h];
       return cap ? Math.min(w, cap) : w;
@@ -222,6 +234,17 @@ export default function BasicPriceReport() {
     autoTable(doc, {
       head: [hdrs],
       body: bodyRows,
+      foot: [[
+        { content: "Total", colSpan: labelSpan, styles: { halign: "right" } },
+        { content: fmtQty(totalQty), styles: { halign: "right" } },
+        "",
+        { content: fmt(totalPrice), styles: { halign: "right" } },
+      ]],
+      showFoot: "lastPage",
+      footStyles: {
+        fillColor: [230, 240, 255], textColor: [20, 40, 80], fontStyle: "bold",
+        fontSize, valign: "middle",
+      },
       startY: sub ? 54 : 40,
       margin: { left: margin, right: margin },
       tableWidth: total,
@@ -338,6 +361,14 @@ export default function BasicPriceReport() {
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="bp-total-row">
+                <td colSpan={labelSpan} className="bp-right">Total</td>
+                <td className="bp-right">{fmtQty(totalQty)}</td>
+                <td></td>
+                <td className="bp-right">{fmt(totalPrice)}</td>
+              </tr>
+            </tfoot>
           </table>
         )}
       </div>
