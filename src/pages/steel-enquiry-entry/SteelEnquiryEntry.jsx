@@ -9,8 +9,11 @@ import "./SteelEnquiryEntry.css";
 // ── helpers ──────────────────────────────────────────────────────────────────
 const genId = () => `${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
-const emptySupplierRate = (supplier = "") => ({
-  id: genId(), supplier, mt: "", rate: "",
+// `mt` defaults to the enquiry (section) qty. `mtManual` stays false until the
+// user types their own quantity in that cell — only non-manual cells follow
+// later changes to the section qty.
+const emptySupplierRate = (supplier = "", mt = "") => ({
+  id: genId(), supplier, mt, rate: "", mtManual: false,
 });
 
 const emptySection = () => ({
@@ -321,6 +324,11 @@ export default function SteelEnquiryEntry() {
     setSections(prev => prev.map(s => {
       if (s.id !== sid) return s;
       const u = { ...s, [field]: value };
+      // Auto-fill: supplier quote qty follows the enquiry qty unless the user
+      // has edited that supplier's qty by hand.
+      if (field === "mt") {
+        u.supplierRates = s.supplierRates.map(r => r.mtManual ? r : { ...r, mt: value });
+      }
       if (field === "sectionConfirmed") { u.sizeText = ""; u.sizeConfirmed = ""; u.widthText = ""; u.widthConfirmed = ""; u.lengthText = ""; u.lengthConfirmed = ""; }
       if (field === "sizeConfirmed")    { u.widthText = ""; u.widthConfirmed = ""; u.lengthText = ""; u.lengthConfirmed = ""; }
       if (field === "widthConfirmed")   { u.lengthText = ""; u.lengthConfirmed = ""; }
@@ -334,7 +342,7 @@ export default function SteelEnquiryEntry() {
     setSuppliers(prev => [...prev, newSup]);
     setSections(prev => prev.map(s => ({
       ...s,
-      supplierRates: [...s.supplierRates, emptySupplierRate()],
+      supplierRates: [...s.supplierRates, emptySupplierRate("", s.mt)],
     })));
   };
 
@@ -367,7 +375,18 @@ export default function SteelEnquiryEntry() {
   const updateRate = (secId, colIdx, field, value) => {
     setSections(prev => prev.map(s => {
       if (s.id !== secId) return s;
-      const rates = s.supplierRates.map((r, i) => i === colIdx ? { ...r, [field]: value } : r);
+      const rates = s.supplierRates.map((r, i) => {
+        if (i !== colIdx) return r;
+        if (field === "mt") {
+          // Typing marks the cell as manual; clearing it hands control back to
+          // auto-fill (re-populated from the enquiry qty).
+          const cleared = String(value).trim() === "";
+          return cleared
+            ? { ...r, mt: s.mt, mtManual: false }
+            : { ...r, mt: value, mtManual: true };
+        }
+        return { ...r, [field]: value };
+      });
       return { ...s, supplierRates: rates };
     }));
   };
@@ -375,7 +394,7 @@ export default function SteelEnquiryEntry() {
   // ── Add/Remove section rows ───────────────────────────────────────────────
   const addSectionRow = () => {
     const newSec = emptySection();
-    newSec.supplierRates = suppliers.map(s => emptySupplierRate(s.name));
+    newSec.supplierRates = suppliers.map(s => emptySupplierRate(s.name, newSec.mt));
     setSections(prev => [...prev, newSec]);
   };
 
@@ -446,11 +465,16 @@ export default function SteelEnquiryEntry() {
       mt: String(sec.mt || ""),
       supplierRates: newSuppliers.map(sup => {
         const found = (sec.supplierRates || []).find(r => r.supplier === sup.name);
+        const secMt = String(sec.mt || "");
+        const savedMt = found && found.mt ? String(found.mt) : "";
         return {
           id: genId(),
           supplier: sup.name,
-          mt:   found ? String(found.mt   || "") : "",
+          // blank / zero → auto-fill from the enquiry qty
+          mt:   savedMt || secMt,
           rate: found ? String(found.rate || "") : "",
+          // a saved qty that differs from the enquiry qty was typed by hand
+          mtManual: !!savedMt && parseFloat(savedMt) !== parseFloat(secMt),
         };
       }),
     }));
@@ -520,6 +544,9 @@ export default function SteelEnquiryEntry() {
     sections.forEach(r => {
       const m = parseFloat(r.supplierRates[colIdx]?.mt)   || 0;
       const v = parseFloat(r.supplierRates[colIdx]?.rate) || 0;
+      // qty is auto-filled for every supplier, so only count rows the supplier
+      // has actually quoted a rate for
+      if (v <= 0) return;
       totalMt += m;
       num += m * v;
       den += m;

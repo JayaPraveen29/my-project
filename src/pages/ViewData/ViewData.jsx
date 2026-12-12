@@ -29,6 +29,13 @@ export default function ViewData() {
     if (workTypeFilter === "Group") dynamicFields.push("Work Type");
     return [...dynamicFields, ...baseFields];
   }, [unitFilter, workTypeFilter, baseFields]);
+  // On-screen column order: Section is pulled up next to S.No so both can be
+  // frozen (sticky) while the rest of the table scrolls horizontally.
+  // Excel / PDF exports keep using `fields` (original order).
+  const displayFields = useMemo(
+    () => ["Section", ...fields.filter(f => f !== "Section")],
+    [fields]
+  );
   const fieldLabels = {
     "Unit": "Unit",
     "Work Type": "Work Type",
@@ -540,10 +547,11 @@ export default function ViewData() {
         <table className="view-table">
           <thead>
             <tr>
-              <th>S.No</th>
-              {fields.map(f => (
+              <th className="vd-freeze vd-freeze-sno">S.No</th>
+              {displayFields.map(f => (
                 <th
                   key={f}
+                  className={f === "Section" ? "vd-freeze vd-freeze-section" : undefined}
                   style={{
                     ...(f === "PO" ? { minWidth: "50px", maxWidth: "70px" } : {}),
                     ...(["Freight>", "Freight<"].includes(f) ? { whiteSpace: "pre-line" } : {})
@@ -558,8 +566,8 @@ export default function ViewData() {
           <tbody>
             {filteredData.map((row, idx) => (
               <tr key={row.firestoreId || idx}>
-                <td>{idx + 1}</td>
-                {fields.map(f => {
+                <td className="vd-freeze vd-freeze-sno">{idx + 1}</td>
+                {displayFields.map(f => {
                   const isNumeric = !noTotalFields.has(f);
                   let displayValue;
                   let cellIsNumeric = isNumeric;
@@ -578,7 +586,7 @@ export default function ViewData() {
                   return (
                     <td
                       key={f}
-                      className={cellIsNumeric ? "numeric-cell" : ""}
+                      className={`${cellIsNumeric ? "numeric-cell" : ""}${f === "Section" ? " vd-freeze vd-freeze-section" : ""}`.trim()}
                       style={f === "PO" ? { whiteSpace: "nowrap", minWidth: "50px", maxWidth: "70px" } : { whiteSpace: "nowrap" }}
                     >
                       {displayValue}
@@ -592,9 +600,9 @@ export default function ViewData() {
               </tr>
             ))}
             <tr className="total-row">
-              <td style={{ fontWeight: "bold" }}>TOTAL</td>
-              {fields.map(f => {
-                if (noTotalFields.has(f)) return <td key={f}></td>;
+              <td className="vd-freeze vd-freeze-sno" style={{ fontWeight: "bold" }}>TOTAL</td>
+              {displayFields.map(f => {
+                if (noTotalFields.has(f)) return <td key={f} className={f === "Section" ? "vd-freeze vd-freeze-section" : undefined}></td>;
                 if (f === "Quantity in Metric Tons") {
                   return <td key={f} className="numeric-cell" style={{ fontWeight: "bold" }}>{formatQtyTotal(totalMT)}</td>;
                 }

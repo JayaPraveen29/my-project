@@ -246,3 +246,25 @@
 .numeric-cell {
   text-align: right;
 }
+/* ── Frozen columns: S.No + Section ───────────────────────────────────────── */
+.view-table th.vd-freeze,
+.view-table td.vd-freeze {
+  position: sticky;
+  z-index: 2;
+}
+.view-table th.vd-freeze { z-index: 11; background-color: var(--bg-sidebar, #2c3e50); }
+.view-table td.vd-freeze { background-color: var(--bg-primary, #ffffff); }
+.view-table tbody tr:hover td.vd-freeze { background-color: var(--bg-secondary, #f8f9fa); }
+.view-table tr.total-row td.vd-freeze { background-color: var(--bg-secondary, #f8f9fa); }
+
+.view-table .vd-freeze-sno {
+  left: 0;
+  width: 56px; min-width: 56px; max-width: 56px;
+  box-sizing: border-box;
+}
+.view-table .vd-freeze-section {
+  left: 56px;
+  min-width: 140px;
+  /* divider so scrolled content visibly slides under the frozen block */
+  box-shadow: 2px 0 0 var(--border-color, #cfd8dc);
+}

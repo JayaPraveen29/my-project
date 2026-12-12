@@ -290,21 +290,40 @@
   z-index: 4;
 }
 
-.cs-td-sno, .cs-td-section, .cs-td-size, .cs-td-mt {
+/* Frozen columns: S.No | Section | Size | Width | Length (= Description of Item).
+   Every frozen column has a FIXED width so each `left` offset is exact:
+   52 (S.No) + 150 (Section) + 3 x 100 (Size / Width / Length). */
+.cs-th-sno,  .cs-td-sno     { width: 52px;  min-width: 52px;  max-width: 52px; }
+.cs-th-section, .cs-td-section { width: 150px; min-width: 150px; max-width: 150px; }
+.cs-th-size, .cs-td-size    { width: 100px; min-width: 100px; max-width: 100px; }
+.cs-th-sno, .cs-td-sno, .cs-th-section, .cs-td-section, .cs-th-size, .cs-td-size { box-sizing: border-box; }
+
+.cs-td-sno, .cs-td-section, .cs-td-size {
   background: #ffffff;
 }
+.cs-tr-alt-orig .cs-td-sticky,
+.cs-tr-alt-row  .cs-td-sticky { background: #ffffff; }
+.cs-tr-summary .cs-td-sticky,
+.cs-tr-avg-quoted .cs-td-sticky { background: #f1f5f9; }
 
 .cs-tr:hover .cs-td-sno,
 .cs-tr:hover .cs-td-section,
-.cs-tr:hover .cs-td-size,
-.cs-tr:hover .cs-td-mt {
+.cs-tr:hover .cs-td-size {
   background: #f8faff;
 }
 
-.cs-th-sno,    .cs-td-sno    { left: 0px;   }
-.cs-th-section,.cs-td-section { left: 52px;  }
-.cs-th-size,   .cs-td-size   { left: 202px; }
-.cs-th-mt,     .cs-td-mt     { left: 302px; }
+.cs-th-sno,     .cs-td-sno     { left: 0px;   }
+.cs-th-section, .cs-td-section { left: 52px;  }
+.cs-col-size                   { left: 202px; }
+.cs-col-width                  { left: 302px; }
+.cs-col-length                 { left: 402px; }
+
+/* thin divider so the frozen block reads as a separate pane when content
+   scrolls underneath it (borders are lost on sticky cells in collapsed tables) */
+.cs-col-length { box-shadow: 2px 0 0 #cbd5e1; }
+
+/* Report selector */
+.cs-report-select { font-weight: 600; min-width: 200px; }
 
 /* -- Body rows ----------------------------------------------------------------- */
 .cs-tr {
@@ -527,10 +546,6 @@
   .cs-page { padding: 70px 16px 20px; }
   .cs-title { font-size: 20px; }
   .cs-filters { flex-direction: column; align-items: stretch; }
-  .cs-th-section { left: 52px;  min-width: 120px; }
-  .cs-th-size    { left: 172px; }
-  .cs-td-section { left: 52px; }
-  .cs-td-size    { left: 172px; }
 }
 /* -- Export Buttons ------------------------------------------------------------ */
 .cs-header-right {
@@ -866,3 +881,36 @@
   .cs-l1-table thead th,
   .cs-l1-table tbody td { padding: 8px 10px; }
 }
+
+/* ── L1 Summary: freeze "No." and "Description of Item" ───────────────────── */
+.cs-l1-th-no, .cs-l1-sno {
+  position: sticky;
+  left: 0;
+  width: 52px; min-width: 52px; max-width: 52px;
+  box-sizing: border-box;
+}
+.cs-l1-th-desc, .cs-l1-table tbody td.cs-l1-desc, .cs-l1-totals-label {
+  position: sticky;
+  left: 52px;
+  width: 260px; min-width: 260px; max-width: 260px;
+  box-sizing: border-box;
+  box-shadow: 2px 0 0 #bfdbfe;
+}
+/* header cells must stay above body cells */
+.cs-l1-table thead th.cs-l1-th-no,
+.cs-l1-table thead th.cs-l1-th-desc { z-index: 4; background: #dbeafe; }
+.cs-l1-table tbody td.cs-l1-sno,
+.cs-l1-table tbody td.cs-l1-desc,
+.cs-l1-table tfoot td.cs-l1-sno,
+.cs-l1-table tfoot td.cs-l1-totals-label { z-index: 2; }
+
+/* sticky cells need an opaque background (row stripes are on the <tr>) */
+.cs-l1-table tbody td.cs-l1-sno,
+.cs-l1-table tbody td.cs-l1-desc { background: #ffffff; }
+.cs-l1-table tbody tr:nth-child(even) td.cs-l1-sno,
+.cs-l1-table tbody tr:nth-child(even) td.cs-l1-desc { background: #f8fbff; }
+.cs-l1-table tbody tr:hover td.cs-l1-sno,
+.cs-l1-table tbody tr:hover td.cs-l1-desc { background: #f0f7ff; }
+.cs-l1-table tfoot td.cs-l1-sno,
+.cs-l1-table tfoot td.cs-l1-totals-label { background: #eff6ff; }
+.cs-l1-desc { white-space: normal; }

@@ -19,6 +19,10 @@ export default function ComparativeStatement() {
   const [filterDate, setFilterDate] = useState("");
   const [filterEndDate, setFilterEndDate] = useState("");
 
+  // Which report is shown on screen AND exported to PDF:
+  // "cs" = Comparative Statement, "l1" = L1 Rate Summary
+  const [reportView, setReportView] = useState("cs");
+
   // ── Fetch enquiry entries + purchase entries ────────────────────────────────
   const fetchEntries = async () => {
     setLoading(true);
@@ -146,6 +150,15 @@ export default function ComparativeStatement() {
     return { lookup, sectionSet, partialMap, sizeMap };
   };
 
+  // ── Helper: is purchase `a` more recent than purchase `b`? ───────────────────
+  // Same ordering the lookup already uses for "last purchase" (entry number),
+  // falling back to the bill date when entry numbers aren't comparable.
+  const isLaterPurchase = (a, b) => {
+    const na = Number(a.lastNo), nb = Number(b.lastNo);
+    if (!isNaN(na) && !isNaN(nb) && na !== nb) return na > nb;
+    return String(a.lastDate || "") > String(b.lastDate || "");
+  };
+
   // ── Helper: get purchase data for a row ────────────────────────────────────
   const getPurchaseData = (lookup, sectionSet, partialMap, sizeMap, section, size, width, length) => {
     const enquiryLen = parseFloat(length) || 0;
@@ -164,20 +177,33 @@ export default function ComparativeStatement() {
       };
     }
 
-    // ── Step 2: Near higher length (same section + size + width) ────────────
+    // ── Step 2: Same grade (section) + same thickness (size) + same width,
+    // IGNORING length. The specified size was never purchased exactly, so use
+    // every previous purchase of that grade/thickness/width regardless of
+    // length: Lowest = cheapest across all of them, Last = the most recent
+    // purchase across all of them. The length of the purchase that supplied
+    // the "last" rate is shown as the alternative item.
     const partialKey = `${section}||${size}||${width}`;
     if (partialMap.has(partialKey)) {
-      const candidates = partialMap.get(partialKey).filter(c => c.lengthNum >= enquiryLen);
+      const candidates = partialMap.get(partialKey);
       if (candidates.length > 0) {
-        candidates.sort((a, b) => a.lengthNum - b.lengthNum);
-        const best = candidates[0];
+        let lowest = candidates[0];
+        let latest = candidates[0];
+        candidates.forEach(c => {
+          if (c.lookupData.lowestRate < lowest.lookupData.lowestRate) lowest = c;
+          if (isLaterPurchase(c.lookupData, latest.lookupData)) latest = c;
+        });
         return {
-          ...best.lookupData,
+          lowestRate: lowest.lookupData.lowestRate,
+          lowestDate: lowest.lookupData.lowestDate,
+          lastRate:   latest.lookupData.lastRate,
+          lastDate:   latest.lookupData.lastDate,
+          lastNo:     latest.lookupData.lastNo,
           isAlternative: true,
-          altSection: best.section,
-          altSize: best.size,
-          altWidth: best.width,
-          altLength: best.lengthVal,
+          altSection: latest.section,
+          altSize: latest.size,
+          altWidth: latest.width,
+          altLength: latest.lengthVal,
         };
       }
     }
@@ -697,9 +723,15 @@ export default function ComparativeStatement() {
     const csHeadFontSize = totalCSCols > 36 ? 6 : totalCSCols > 26 ? 6.5 : 7;
     const csCellPad = totalCSCols > 36 ? 1.5 : 2;
 
-    // ── True, fixed A4 portrait page ─────────────────────────────────────────
-    const doc = new jsPDF("p", "pt", [csPageWidth, A4_PORTRAIT_HEIGHT]);
+    // ── Only the report chosen in the "Report" dropdown is exported:
+    //    "cs" → Comparative Statement (A4 portrait)
+    //    "l1" → L1 Rate Summary       (A4 landscape)
+    const exportCS = reportView === "cs";
+    const doc = exportCS
+      ? new jsPDF("p", "pt", [csPageWidth, A4_PORTRAIT_HEIGHT])
+      : new jsPDF("l", "pt", [A4_LANDSCAPE_WIDTH, A4_LANDSCAPE_HEIGHT]);
 
+    if (exportCS) {
     doc.setFontSize(11);
     doc.setFont(undefined, "bold");
     doc.text(fullTitle, 40, 28);
@@ -867,8 +899,10 @@ export default function ComparativeStatement() {
       margin: { left: pageMargin, right: pageMargin },
       tableWidth: "wrap",
     });
+    } // end if (exportCS)
 
-    // ── Page 2: L1 Rate Summary ────────────────────────────────────────────────
+    // ── L1 Rate Summary (only when selected) ───────────────────────────────────
+    if (!exportCS) {
     const l1Y = 28;
 
     const l1FullTitle = headingInfo
@@ -1094,9 +1128,7 @@ export default function ComparativeStatement() {
     const l1HeadFontSize = totalL1Cols > 40 ? 6 : totalL1Cols > 30 ? 6.5 : 7.5;
     const l1CellPad = totalL1Cols > 40 ? 1.5 : 2;
 
-    // ── True, fixed A4 landscape page ────────────────────────────────────────
-    doc.addPage([l1PageWidth, l1PageHeight], "l");
-
+    // ── True, fixed A4 landscape page (the document's first/only page) ──────
     doc.setFontSize(11);
     doc.setFont(undefined, "bold");
     doc.setTextColor(0, 0, 0);
@@ -1137,9 +1169,10 @@ export default function ComparativeStatement() {
       margin: { left: pageMargin, right: pageMargin },
       tableWidth: "wrap",
     });
+    } // end if (!exportCS)
 
     const filterSuffix = filterFY ? `_${filterFY}` : filterDate ? `_${filterDate}` : "";
-    doc.save(`Comparative_Statement${filterSuffix}.pdf`);
+    doc.save(`${exportCS ? "Comparative_Statement" : "L1_Rate_Summary"}${filterSuffix}.pdf`);
   };
 
   // ── Export Excel ───────────────────────────────────────────────────────────
@@ -1498,13 +1531,22 @@ export default function ComparativeStatement() {
           <p className="cs-subtitle">Supplier rate comparison across enquiry entries</p>
         </div>
         <div className="cs-header-right">
-          <button className="btn-export btn-pdf"   onClick={exportPDF}   disabled={rows.length === 0}>Export PDF</button>
+          <button className="btn-export btn-pdf"   onClick={exportPDF}   disabled={rows.length === 0}
+            title={`Exports the selected report: ${reportView === "cs" ? "Comparative Statement" : "L1 Summary"}`}>Export PDF</button>
           <button className="btn-export btn-excel" onClick={exportExcel} disabled={rows.length === 0}>Export Excel</button>
         </div>
       </div>
 
       {/* ── Filters ── */}
       <div className="cs-filters">
+        <div className="cs-filter-group">
+          <label className="cs-filter-label">Report</label>
+          <select className="cs-filter-select cs-report-select" value={reportView}
+            onChange={e => setReportView(e.target.value)}>
+            <option value="cs">Comparative Statement</option>
+            <option value="l1">L1 Summary</option>
+          </select>
+        </div>
         <div className="cs-filter-group">
           <label className="cs-filter-label">Financial Year</label>
           <select className="cs-filter-select" value={filterFY}
@@ -1559,17 +1601,17 @@ export default function ComparativeStatement() {
         <div className="cs-loading"><div className="cs-spinner" /><p>Loading enquiry data…</p></div>
       ) : rows.length === 0 ? (
         <div className="cs-empty"><div className="cs-empty-icon">📋</div><p>No enquiry entries found for the selected filters.</p></div>
-      ) : (
+      ) : reportView === "cs" && (
         <div className="cs-table-wrapper">
           <table className="cs-table">
             <thead>
               <tr className="cs-thead-row">
                 <th className="cs-th cs-th-sticky cs-th-sno"     rowSpan={2}>S.No</th>
                 <th className="cs-th cs-th-sticky cs-th-section" rowSpan={2}>Section</th>
-                <th className="cs-th cs-th-sticky cs-th-size"    rowSpan={2}>Size</th>
-                <th className="cs-th cs-th-sticky cs-th-size"    rowSpan={2}>Width</th>
-                <th className="cs-th cs-th-sticky cs-th-size"    rowSpan={2}>Length</th>
-                <th className="cs-th cs-th-sticky cs-th-mt"      rowSpan={2}>Qty (MT)</th>
+                <th className="cs-th cs-th-sticky cs-th-size cs-col-size"    rowSpan={2}>Size</th>
+                <th className="cs-th cs-th-sticky cs-th-size cs-col-width"    rowSpan={2}>Width</th>
+                <th className="cs-th cs-th-sticky cs-th-size cs-col-length"    rowSpan={2}>Length</th>
+                <th className="cs-th cs-th-mt"      rowSpan={2}>Qty (MT)</th>
                 <th className="cs-th cs-th-purchase" colSpan={2}>Lowest Purchase</th>
                 <th className="cs-th cs-th-purchase" colSpan={2}>Last Purchase</th>
                 {suppliers.map(sup => (
@@ -1633,10 +1675,10 @@ export default function ComparativeStatement() {
                       <td className="cs-td cs-td-sticky cs-td-section">
                         <span className="cs-section-tag">{row.section || "—"}</span>
                       </td>
-                      <td className="cs-td cs-td-sticky cs-td-size">{row.size   || <span className="cs-na">—</span>}</td>
-                      <td className="cs-td cs-td-sticky cs-td-size">{row.width  || <span className="cs-na">—</span>}</td>
-                      <td className="cs-td cs-td-sticky cs-td-size">{row.length || <span className="cs-na">—</span>}</td>
-                      <td className="cs-td cs-td-sticky cs-td-mt">{formatMT(row.sectionMt)}</td>
+                      <td className="cs-td cs-td-sticky cs-td-size cs-col-size">{row.size   || <span className="cs-na">—</span>}</td>
+                      <td className="cs-td cs-td-sticky cs-td-size cs-col-width">{row.width  || <span className="cs-na">—</span>}</td>
+                      <td className="cs-td cs-td-sticky cs-td-size cs-col-length">{row.length || <span className="cs-na">—</span>}</td>
+                      <td className="cs-td cs-td-mt">{formatMT(row.sectionMt)}</td>
                       <td className="cs-td cs-td-purchase">
                         {row.lowestPurchaseRate != null && row.lowestPurchaseRate !== 0
                           ? (row.lowestPurchaseDate ? formatDate(row.lowestPurchaseDate) : "")
@@ -1681,10 +1723,10 @@ export default function ComparativeStatement() {
                       <td className="cs-td cs-td-sticky cs-td-section">
                         <span className="cs-section-tag">{row.section || "—"}</span>
                       </td>
-                      <td className="cs-td cs-td-sticky cs-td-size">{row.size   || <span className="cs-na">—</span>}</td>
-                      <td className="cs-td cs-td-sticky cs-td-size">{row.width  || <span className="cs-na">—</span>}</td>
-                      <td className="cs-td cs-td-sticky cs-td-size">{row.length || <span className="cs-na">—</span>}</td>
-                      <td className="cs-td cs-td-sticky cs-td-mt" rowSpan={2}>{formatMT(row.sectionMt)}</td>
+                      <td className="cs-td cs-td-sticky cs-td-size cs-col-size">{row.size   || <span className="cs-na">—</span>}</td>
+                      <td className="cs-td cs-td-sticky cs-td-size cs-col-width">{row.width  || <span className="cs-na">—</span>}</td>
+                      <td className="cs-td cs-td-sticky cs-td-size cs-col-length">{row.length || <span className="cs-na">—</span>}</td>
+                      <td className="cs-td cs-td-mt" rowSpan={2}>{formatMT(row.sectionMt)}</td>
                       <td className="cs-td cs-td-purchase" />
                       <td className="cs-td cs-td-purchase" />
                       <td className="cs-td cs-td-purchase" />
@@ -1697,9 +1739,9 @@ export default function ComparativeStatement() {
                       <td className="cs-td cs-td-sticky cs-td-section">
                         <span className="cs-alt-item-label">(Alt)</span>
                       </td>
-                      <td className="cs-td cs-td-sticky cs-td-size">{row.altSize   || <span className="cs-na">—</span>}</td>
-                      <td className="cs-td cs-td-sticky cs-td-size">{row.altWidth  || <span className="cs-na">—</span>}</td>
-                      <td className="cs-td cs-td-sticky cs-td-size">{row.altLength || <span className="cs-na">—</span>}</td>
+                      <td className="cs-td cs-td-sticky cs-td-size cs-col-size">{row.altSize   || <span className="cs-na">—</span>}</td>
+                      <td className="cs-td cs-td-sticky cs-td-size cs-col-width">{row.altWidth  || <span className="cs-na">—</span>}</td>
+                      <td className="cs-td cs-td-sticky cs-td-size cs-col-length">{row.altLength || <span className="cs-na">—</span>}</td>
                       <td className="cs-td cs-td-purchase">
                         {row.lowestPurchaseRate != null && row.lowestPurchaseRate !== 0
                           ? (row.lowestPurchaseDate ? formatDate(row.lowestPurchaseDate) : "")
@@ -1741,7 +1783,7 @@ export default function ComparativeStatement() {
                 <td className="cs-td cs-td-sticky cs-td-section cs-summary-label" colSpan={4}>
                   Total MT / Avg Rate
                 </td>
-                <td className="cs-td cs-td-sticky cs-td-mt cs-summary-total-mt">
+                <td className="cs-td cs-td-mt cs-summary-total-mt">
                   <span className="cs-avg-value">{qtyMtSummary.totalSectionMt > 0 ? parseFloat(qtyMtSummary.totalSectionMt).toFixed(2) : "—"}</span>
                 </td>
                 <td className="cs-td cs-td-purchase cs-qty-mt-purchase" />
@@ -1778,7 +1820,7 @@ export default function ComparativeStatement() {
                 <td className="cs-td cs-td-sticky cs-td-section cs-summary-label" colSpan={4}>
                   Avg of Quoted (L1)
                 </td>
-                <td className="cs-td cs-td-sticky cs-td-mt" />
+                <td className="cs-td cs-td-mt" />
                 <td className="cs-td cs-td-purchase" />
                 <td className="cs-td cs-td-purchase" />
                 <td className="cs-td cs-td-purchase" />
@@ -1805,7 +1847,7 @@ export default function ComparativeStatement() {
       )}
 
       {/* ── L1 Rate Summary ── */}
-      {!loading && rows.length > 0 && (
+      {!loading && rows.length > 0 && reportView === "l1" && (
         <div className="cs-l1-section">
           <div className="cs-l1-header">
             <span className="cs-l1-badge">L1</span>

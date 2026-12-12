@@ -191,12 +191,17 @@ function NewSectionForm({ masterData, onAdd, onCancel }) {
     lengthText: "", lengthConfirmed: "",
     mt: "",
     // ✅ Start with one empty supplier row — all fields optional
-    supplierRates: [{ supplierText: "", supplierConfirmed: "", mt: "", rate: "" }],
+    supplierRates: [{ supplierText: "", supplierConfirmed: "", mt: "", mtManual: false, rate: "" }],
   });
 
   const setField = (field, value) => {
     setSec(prev => {
       const updated = { ...prev, [field]: value };
+      // Auto-fill: each supplier's qty follows the enquiry qty until the user
+      // types their own value in that supplier row.
+      if (field === "mt") {
+        updated.supplierRates = prev.supplierRates.map(r => r.mtManual ? r : { ...r, mt: value });
+      }
       if (field === "sectionConfirmed") {
         updated.sizeText = ""; updated.sizeConfirmed = "";
         updated.widthText = ""; updated.widthConfirmed = "";
@@ -216,13 +221,21 @@ function NewSectionForm({ masterData, onAdd, onCancel }) {
   const setSupplierField = (idx, field, value) => {
     setSec(prev => ({
       ...prev,
-      supplierRates: prev.supplierRates.map((r, i) => i === idx ? { ...r, [field]: value } : r),
+      supplierRates: prev.supplierRates.map((r, i) => {
+        if (i !== idx) return r;
+        if (field === "mt") {
+          // typing = manual override; clearing hands control back to auto-fill
+          const cleared = String(value).trim() === "";
+          return cleared ? { ...r, mt: prev.mt, mtManual: false } : { ...r, mt: value, mtManual: true };
+        }
+        return { ...r, [field]: value };
+      }),
     }));
   };
   const addSupplierRow = () =>
     setSec(prev => ({
       ...prev,
-      supplierRates: [...prev.supplierRates, { supplierText: "", supplierConfirmed: "", mt: "", rate: "" }],
+      supplierRates: [...prev.supplierRates, { supplierText: "", supplierConfirmed: "", mt: prev.mt, mtManual: false, rate: "" }],
     }));
   const removeSupplierRow = (idx) =>
     setSec(prev => ({ ...prev, supplierRates: prev.supplierRates.filter((_, i) => i !== idx) }));
@@ -611,9 +624,21 @@ export default function EnquiryManager({ onClose }) {
   const updateSectionField = async (entryId, sectionIdx, field, value) => {
     const entry = entries.find(e => e.id === entryId);
     if (!entry) return;
-    const newSections = entry.sections.map((sec, i) =>
-      i === sectionIdx ? { ...sec, [field]: value } : sec
-    );
+    const newSections = entry.sections.map((sec, i) => {
+      if (i !== sectionIdx) return sec;
+      const updated = { ...sec, [field]: value };
+      // Auto-fill: when the enquiry qty changes, supplier qty rows that were
+      // still following it (equal to the old qty, or blank) follow the new one.
+      // Rows with a different, hand-entered qty are left alone.
+      if (field === "mt") {
+        const oldMt = parseFloat(sec.mt) || 0;
+        updated.supplierRates = (sec.supplierRates || []).map(r => {
+          const rm = parseFloat(r.mt) || 0;
+          return rm === 0 || rm === oldMt ? { ...r, mt: value } : r;
+        });
+      }
+      return updated;
+    });
     setSaving(true);
     try {
       await updateDoc(doc(db, "enquiryEntries", entryId), { sections: newSections });
@@ -655,7 +680,7 @@ export default function EnquiryManager({ onClose }) {
     if (!entry) return;
     const newSections = entry.sections.map((sec, si) =>
       si === sectionIdx
-        ? { ...sec, supplierRates: [...(sec.supplierRates || []), { supplier: "", mt: 0, rate: 0 }] }
+        ? { ...sec, supplierRates: [...(sec.supplierRates || []), { supplier: "", mt: parseFloat(sec.mt) || 0, rate: 0 }] }
         : sec
     );
     setSaving(true);
